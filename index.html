@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="theme-color" content="#0a1628"/>
+<title>FloodWatch SG — Real-time Flood Risk</title>
+
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+/* ══════════════════════════════════════
+   TOKENS
+══════════════════════════════════════ */
+:root {
+  --c-safe:     #00c896;
+  --c-watch:    #f5a623;
+  --c-warn:     #ff6b35;
+  --c-danger:   #e63946;
+  --c-bg:       #0a1628;
+  --c-panel:    #0f1e35;
+  --c-card:     #162035;
+  --c-border:   rgba(255,255,255,0.08);
+  --c-text:     #e8f0fe;
+  --c-text2:    #7a94b8;
+  --c-blue:     #3a9bdc;
+  --c-glow:     rgba(58,155,220,0.15);
+  --ff-sans:    'IBM Plex Sans', sans-serif;
+  --ff-mono:    'IBM Plex Mono', monospace;
+  --radius:     14px;
+  --header-h:   58px;
+}
+
+/* ══════════════════════════════════════
+   RESET & BASE
+══════════════════════════════════════ */
+*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { height:100%; font-family:var(--ff-sans); background:var(--c-bg); color:var(--c-text); overflow:hidden; }
+
+/* ══════════════════════════════════════
+   MAP
+══════════════════════════════════════ */
+#map { position:fixed; inset:0; z-index:1; }
+
+/* ══════════════════════════════════════
+   HEADER
+══════════════════════════════════════ */
+#header {
+  position:fixed; top:0; left:0; right:0; z-index:600;
+  height:var(--header-h);
+  background:rgba(10,22,40,0.94);
+  backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--c-border);
+  display:flex; align-items:center; justify-content:space-between;
+  padding:0 16px;
+}
+.brand { display:flex; align-items:center; gap:10px; }
+.brand-mark {
+  width:34px; height:34px; border-radius:9px; flex-shrink:0;
+  background:linear-gradient(135deg,#1a6bff,#00c8ff);
+  display:flex; align-items:center; justify-content:center;
+  font-size:17px;
+  box-shadow:0 0 16px rgba(26,107,255,0.4);
+}
+.brand-name { font-size:15px; font-weight:700; letter-spacing:-0.3px; color:#fff; }
+.brand-tag  { font-size:9px; font-weight:500; letter-spacing:0.12em; text-transform:uppercase; color:var(--c-text2); margin-top:1px; }
+.header-right { display:flex; align-items:center; gap:8px; }
+.live-badge {
+  display:flex; align-items:center; gap:5px;
+  padding:4px 10px; border-radius:20px;
+  background:rgba(0,200,150,0.1); border:1px solid rgba(0,200,150,0.25);
+}
+.live-dot {
+  width:7px; height:7px; border-radius:50%;
+  background:var(--c-safe);
+  animation:livepulse 2s ease-in-out infinite;
+}
+@keyframes livepulse {
+  0%,100% { box-shadow:0 0 0 0 rgba(0,200,150,0.4); }
+  50%      { box-shadow:0 0 0 4px rgba(0,200,150,0); }
+}
+.live-time { font-family:var(--ff-mono); font-size:10px; color:var(--c-text2); }
+
+/* ══════════════════════════════════════
+   SEARCH BAR
+══════════════════════════════════════ */
+#searchbar {
+  position:fixed; top:calc(var(--header-h) + 10px); left:50%; transform:translateX(-50%);
+  z-index:550; width:calc(100% - 28px); max-width:500px;
+}
+.search-wrap { position:relative; }
+.search-ico { position:absolute; left:13px; top:50%; transform:translateY(-50%); font-size:15px; pointer-events:none; }
+#search-input {
+  width:100%; padding:12px 14px 12px 40px;
+  background:rgba(15,30,53,0.97);
+  border:1px solid var(--c-border);
+  border-radius:12px; outline:none;
+  font-family:var(--ff-sans); font-size:14px; color:var(--c-text);
+  box-shadow:0 6px 24px rgba(0,0,0,0.4);
+  transition:border-color 0.2s;
+}
+#search-input::placeholder { color:var(--c-text2); }
+#search-input:focus { border-color:rgba(58,155,220,0.5); }
+#search-drop {
+  display:none; position:absolute; top:calc(100% + 5px); left:0; right:0;
+  background:var(--c-panel); border:1px solid var(--c-border);
+  border-radius:12px; overflow:hidden;
+  box-shadow:0 10px 30px rgba(0,0,0,0.5); z-index:10;
+}
+.sdrop-item {
+  padding:11px 16px; cursor:pointer; font-size:13px; color:var(--c-text);
+  border-bottom:1px solid var(--c-border);
+  display:flex; align-items:center; gap:10px;
+  transition:background 0.12s;
+}
+.sdrop-item:last-child { border-bottom:none; }
+.sdrop-item:hover { background:rgba(255,255,255,0.04); }
+
+/* ══════════════════════════════════════
+   PONDING ALERT BANNER
+══════════════════════════════════════ */
+#ponding-alert {
+  position:fixed; top:calc(var(--header-h) + 10px);
+  left:14px; right:14px; z-index:700;
+  display:none;
+  animation:alertSlide 0.45s cubic-bezier(0.34,1.56,0.64,1) forwards;
+}
+@keyframes alertSlide {
+  from { opacity:0; transform:translateY(-18px) scale(0.97); }
+  to   { opacity:1; transform:translateY(0) scale(1); }
+}
+.alert-inner {
+  background:var(--c-panel);
+  border:1.5px solid rgba(230,57,70,0.55);
+  border-radius:16px; overflow:hidden;
+  box-shadow:0 8px 32px rgba(230,57,70,0.2), 0 0 0 4px rgba(230,57,70,0.06);
+}
+.alert-stripe {
+  height:4px;
+  background:repeating-linear-gradient(90deg, var(--c-danger) 0, var(--c-danger) 12px, var(--c-warn) 12px, var(--c-warn) 24px);
+  animation:stripe-scroll 1.2s linear infinite;
+  background-size:24px 4px;
+}
+@keyframes stripe-scroll { from{background-position:0 0} to{background-position:24px 0} }
+.alert-body { padding:14px 16px 14px; }
+.alert-row1 { display:flex; align-items:flex-start; gap:12px; }
+.alert-icon {
+  width:42px; height:42px; border-radius:10px; flex-shrink:0;
+  background:rgba(230,57,70,0.15);
+  display:flex; align-items:center; justify-content:center; font-size:21px;
+  animation:alertwiggle 0.5s ease-in-out 0.4s 2;
+}
+@keyframes alertwiggle { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-10deg)} 75%{transform:rotate(10deg)} }
+.alert-content { flex:1; }
+.alert-headline { font-size:14px; font-weight:700; color:#fff; margin-bottom:3px; }
+.alert-sub { font-size:11.5px; color:var(--c-text2); line-height:1.5; }
+.alert-close {
+  width:26px; height:26px; border-radius:50%; flex-shrink:0;
+  background:rgba(255,255,255,0.07); border:none; color:var(--c-text2);
+  cursor:pointer; font-size:13px; transition:background 0.15s;
+  display:flex; align-items:center; justify-content:center;
+}
+.alert-close:hover { background:rgba(255,255,255,0.12); }
+.alert-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.alert-chip {
+  padding:3px 10px; border-radius:20px; font-size:11px; font-weight:600;
+  background:rgba(230,57,70,0.12); border:1px solid rgba(230,57,70,0.3); color:#ff8a93;
+}
+.alert-timer {
+  margin-top:10px; padding:10px 12px;
+  background:rgba(230,57,70,0.07); border-radius:10px;
+  display:flex; align-items:center; justify-content:space-between;
+}
+.alert-timer-label { font-size:11px; color:var(--c-text2); }
+.alert-timer-val {
+  font-family:var(--ff-mono); font-size:22px; font-weight:600; color:#ff8a93;
+  letter-spacing:0.04em;
+}
+.alert-timer-sub { font-size:10px; color:var(--c-text2); text-align:right; }
+
+/* ══════════════════════════════════════
+   BOTTOM SHEET
+══════════════════════════════════════ */
+#sheet {
+  position:fixed; bottom:0; left:0; right:0; z-index:500;
+  background:var(--c-panel);
+  border-radius:20px 20px 0 0;
+  border-top:1px solid var(--c-border);
+  box-shadow:0 -4px 40px rgba(0,0,0,0.5);
+  display:flex; flex-direction:column;
+  transition:transform 0.38s cubic-bezier(0.32,0.72,0,1);
+  max-height:88vh;
+}
+#sheet.state-peek { transform:translateY(calc(100% - 78px)); }
+#sheet.state-half { transform:translateY(calc(100% - 360px)); }
+#sheet.state-full { transform:translateY(0); }
+
+.sheet-pill { width:40px; height:4px; border-radius:2px; background:rgba(255,255,255,0.15); margin:10px auto 0; cursor:grab; flex-shrink:0; }
+.sheet-head {
+  padding:10px 18px 0; display:flex; align-items:center; justify-content:space-between;
+  flex-shrink:0;
+}
+.sheet-title { font-size:16px; font-weight:700; color:var(--c-text); }
+.sheet-ts { font-size:10px; color:var(--c-text2); font-family:var(--ff-mono); }
+.sheet-scroll { overflow-y:auto; padding:4px 18px 30px; flex:1; }
+.sheet-scroll::-webkit-scrollbar { width:2px; }
+.sheet-scroll::-webkit-scrollbar-thumb { background:var(--c-border); border-radius:2px; }
+
+/* ── HOW TO USE ── */
+.how-box {
+  background:linear-gradient(135deg, rgba(26,107,255,0.08), rgba(0,200,255,0.04));
+  border:1px solid rgba(58,155,220,0.22);
+  border-radius:12px; padding:14px; margin:12px 0;
+}
+.how-title { font-size:10px; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:var(--c-blue); margin-bottom:10px; }
+.how-row { display:flex; gap:10px; align-items:flex-start; margin-bottom:9px; }
+.how-row:last-of-type { margin-bottom:0; }
+.how-n {
+  width:20px; height:20px; border-radius:50%; flex-shrink:0;
+  background:rgba(58,155,220,0.2); border:1px solid rgba(58,155,220,0.4);
+  font-size:9px; font-weight:700; color:var(--c-blue);
+  display:flex; align-items:center; justify-content:center; margin-top:1px;
+  font-family:var(--ff-mono);
+}
+.how-t { font-size:12px; color:var(--c-text2); line-height:1.55; }
+.how-t strong { color:var(--c-text); }
+.how-tip {
+  margin-top:10px; padding:8px 11px;
+  background:rgba(245,166,35,0.08); border-left:3px solid rgba(245,166,35,0.6);
+  border-radius:0 7px 7px 0; font-size:11px; color:rgba(245,166,35,0.9); line-height:1.5;
+}
+
+/* ── RISK CARD ── */
+.risk-card {
+  display:flex; align-items:center; gap:13px;
+  padding:14px; border-radius:12px; margin:12px 0;
+  border:1px solid rgba(0,200,150,0.25);
+  background:rgba(0,200,150,0.07);
+  transition:all 0.3s;
+}
+.risk-card.watch   { border-color:rgba(245,166,35,0.3);  background:rgba(245,166,35,0.07); }
+.risk-card.warn    { border-color:rgba(255,107,53,0.35); background:rgba(255,107,53,0.08); }
+.risk-card.danger  { border-color:rgba(230,57,70,0.4);   background:rgba(230,57,70,0.09); }
+.risk-emo { font-size:26px; flex-shrink:0; }
+.risk-lvl { font-size:13px; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; }
+.risk-desc { font-size:11.5px; color:var(--c-text2); margin-top:2px; line-height:1.4; }
+
+/* ── METRICS ── */
+.metrics { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-bottom:14px; }
+.mc {
+  background:var(--c-card); border:1px solid var(--c-border);
+  border-radius:11px; padding:12px 13px;
+}
+.mc-label { font-size:9.5px; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:var(--c-text2); margin-bottom:5px; }
+.mc-val { font-family:var(--ff-mono); font-size:21px; font-weight:500; color:var(--c-text); line-height:1; }
+.mc-unit { font-size:10px; color:var(--c-text2); margin-left:2px; }
+.mc-sub { font-size:10px; margin-top:4px; }
+.up { color:var(--c-danger); } .dn { color:var(--c-safe); } .eq { color:var(--c-text2); }
+
+/* ── FORECAST BAR ── */
+.fc-wrap { margin-bottom:16px; }
+.fc-head { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--c-text); margin-bottom:6px; }
+.fc-pct { font-family:var(--ff-mono); font-size:12px; color:var(--c-text2); }
+.fc-track { height:10px; background:rgba(255,255,255,0.07); border-radius:5px; overflow:hidden; }
+.fc-fill {
+  height:100%; border-radius:5px;
+  background:linear-gradient(90deg, var(--c-safe) 0%, var(--c-watch) 50%, var(--c-danger) 100%);
+  transition:width 0.8s ease;
+}
+.fc-ticks { display:flex; justify-content:space-between; font-size:9.5px; color:var(--c-text2); margin-top:4px; }
+
+/* ── CANAL LIST ── */
+.sec-head { font-size:10px; font-weight:700; letter-spacing:0.09em; text-transform:uppercase; color:var(--c-text2); margin:14px 0 9px; display:flex; align-items:center; gap:6px; }
+.canal-row {
+  display:flex; align-items:center; gap:11px;
+  padding:10px 12px; border-radius:10px;
+  background:var(--c-card); border:1px solid var(--c-border);
+  margin-bottom:7px; cursor:pointer;
+  transition:border-color 0.15s, background 0.15s;
+}
+.canal-row:hover { background:rgba(255,255,255,0.03); border-color:rgba(255,255,255,0.12); }
+.canal-dot { width:9px; height:9px; border-radius:50%; flex-shrink:0; }
+.canal-name { flex:1; font-size:12.5px; font-weight:500; color:var(--c-text); }
+.canal-pct { font-family:var(--ff-mono); font-size:11px; color:var(--c-text2); margin-right:4px; }
+.canal-badge {
+  font-size:9px; font-weight:700; padding:2px 7px; border-radius:20px;
+  letter-spacing:0.05em; text-transform:uppercase;
+}
+.badge-safe    { background:rgba(0,200,150,0.12);  color:var(--c-safe);  border:1px solid rgba(0,200,150,0.25); }
+.badge-watch   { background:rgba(245,166,35,0.12); color:var(--c-watch); border:1px solid rgba(245,166,35,0.25); }
+.badge-warn    { background:rgba(255,107,53,0.12); color:var(--c-warn);  border:1px solid rgba(255,107,53,0.25); }
+.badge-danger  { background:rgba(230,57,70,0.14);  color:var(--c-danger);border:1px solid rgba(230,57,70,0.3); }
+
+/* ── DATA NOTE ── */
+.data-note {
+  margin-top:14px; padding:11px 13px;
+  background:rgba(255,255,255,0.03); border:1px solid var(--c-border);
+  border-radius:10px; font-size:10.5px; color:var(--c-text2); line-height:1.6;
+}
+.data-note a { color:var(--c-blue); text-decoration:none; }
+
+/* ══════════════════════════════════════
+   FABS
+══════════════════════════════════════ */
+.fab {
+  position:fixed; z-index:480;
+  width:46px; height:46px; border-radius:13px;
+  background:rgba(15,30,53,0.95); border:1px solid var(--c-border);
+  box-shadow:0 4px 18px rgba(0,0,0,0.35);
+  cursor:pointer; font-size:19px;
+  display:flex; align-items:center; justify-content:center;
+  transition:all 0.15s; backdrop-filter:blur(8px);
+}
+.fab:hover { background:rgba(255,255,255,0.07); transform:scale(1.05); }
+#fab-locate { bottom:390px; right:14px; }
+#fab-layers { bottom:336px; right:14px; }
+#fab-basemap { bottom:282px; right:14px; }
+
+/* ── LAYERS PANEL ── */
+#layers-panel {
+  position:fixed; bottom:282px; right:68px; z-index:480;
+  background:var(--c-panel); border:1px solid var(--c-border);
+  border-radius:14px; padding:8px; min-width:200px;
+  box-shadow:0 8px 30px rgba(0,0,0,0.4);
+  display:none;
+}
+.lp-row {
+  display:flex; align-items:center; gap:10px;
+  padding:8px 10px; border-radius:8px; cursor:pointer;
+  transition:background 0.12s;
+}
+.lp-row:hover { background:rgba(255,255,255,0.04); }
+.lp-toggle {
+  width:34px; height:18px; border-radius:9px;
+  background:rgba(255,255,255,0.12); position:relative;
+  transition:background 0.2s; flex-shrink:0;
+}
+.lp-toggle.on { background:var(--c-blue); }
+.lp-toggle::after {
+  content:''; position:absolute;
+  width:14px; height:14px; border-radius:50%;
+  background:#fff; top:2px; left:2px;
+  transition:transform 0.2s;
+  box-shadow:0 1px 3px rgba(0,0,0,0.3);
+}
+.lp-toggle.on::after { transform:translateX(16px); }
+.lp-label { font-size:12.5px; color:var(--c-text); font-weight:500; }
+
+/* ══════════════════════════════════════
+   LEGEND (desktop)
+══════════════════════════════════════ */
+#legend {
+  position:fixed; bottom:14px; left:14px; z-index:480;
+  background:rgba(15,30,53,0.95); border:1px solid var(--c-border);
+  border-radius:12px; padding:11px 13px;
+  backdrop-filter:blur(8px);
+  display:none;
+}
+.leg-title { font-size:9px; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:var(--c-text2); margin-bottom:8px; }
+.leg-row { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--c-text); margin-bottom:5px; }
+.leg-row:last-child { margin-bottom:0; }
+.leg-dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; }
+@media(min-width:640px) {
+  #sheet { left:auto; right:18px; bottom:18px; width:350px; border-radius:18px; box-shadow:0 8px 40px rgba(0,0,0,0.5); }
+  #sheet.state-peek, #sheet.state-half, #sheet.state-full { transform:none; }
+  #fab-locate { bottom:280px; }
+  #fab-layers { bottom:226px; }
+  #fab-basemap { bottom:172px; }
+  #layers-panel { bottom:172px; }
+  #legend { display:block; }
+}
+
+/* ══════════════════════════════════════
+   TOAST
+══════════════════════════════════════ */
+#toast {
+  position:fixed; bottom:86px; left:50%; transform:translateX(-50%) translateY(10px);
+  background:rgba(15,30,53,0.98); color:var(--c-text);
+  padding:9px 18px; border-radius:24px;
+  font-size:12.5px; font-weight:500;
+  border:1px solid var(--c-border);
+  z-index:800; opacity:0; pointer-events:none;
+  transition:all 0.28s; white-space:nowrap;
+  box-shadow:0 4px 16px rgba(0,0,0,0.4);
+}
+#toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+/* ══════════════════════════════════════
+   MAP MARKERS
+══════════════════════════════════════ */
+.m-pin {
+  width:30px; height:30px; border-radius:50%;
+  border:2.5px solid rgba(255,255,255,0.8);
+  display:flex; align-items:center; justify-content:center;
+  font-size:13px; cursor:pointer; position:relative;
+  box-shadow:0 2px 10px rgba(0,0,0,0.35);
+  transition:transform 0.15s;
+}
+.m-pin:hover { transform:scale(1.18); }
+.m-pulse {
+  position:absolute; inset:-5px; border-radius:50%;
+  animation:mpulse 1.8s ease-out infinite;
+}
+@keyframes mpulse { 0%{transform:scale(1);opacity:0.6} 100%{transform:scale(2);opacity:0} }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div id="header">
+  <div class="brand">
+    <div class="brand-mark">🌊</div>
+    <div>
+      <div class="brand-name">FloodWatch SG</div>
+      <div class="brand-tag">Real-time Flood Risk Navigator</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="live-badge">
+      <div class="live-dot"></div>
+      <div class="live-time" id="live-clock">--:--:--</div>
+    </div>
+  </div>
+</div>
+
+<!-- SEARCH -->
+<div id="searchbar">
+  <div class="search-wrap">
+    <span class="search-ico">🔍</span>
+    <input type="text" id="search-input" placeholder="Search HDB block or neighbourhood…" autocomplete="off" autocorrect="off"/>
+    <div id="search-drop"></div>
+  </div>
+</div>
+
+<!-- MAP -->
+<div id="map"></div>
+
+<!-- PONDING ALERT -->
+<div id="ponding-alert">
+  <div class="alert-inner">
+    <div class="alert-stripe"></div>
+    <div class="alert-body">
+      <div class="alert-row1">
+        <div class="alert-icon">⚠️</div>
+        <div class="alert-content">
+          <div class="alert-headline">🚨 Ponding Alert — 15 Minutes</div>
+          <div class="alert-sub">Water accumulation predicted. Avoid low-lying roads, underpasses &amp; carparks in affected areas.</div>
+        </div>
+        <button class="alert-close" onclick="dismissAlert()">✕</button>
+      </div>
+      <div class="alert-chips" id="alert-chips"></div>
+      <div class="alert-timer">
+        <div>
+          <div class="alert-timer-label">Estimated ponding in</div>
+          <div class="alert-timer-val" id="alert-countdown">15:00</div>
+        </div>
+        <div class="alert-timer-sub">Stay alert<br>Monitor updates</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- FABS -->
+<div class="fab" id="fab-locate" onclick="locateMe()" title="My Location">📍</div>
+<div class="fab" id="fab-layers" onclick="toggleLayersPanel()" title="Map Layers">🗂</div>
+<div class="fab" id="fab-basemap" onclick="cycleBasemap()" title="Switch basemap">🗺</div>
+
+<!-- LAYERS PANEL -->
+<div id="layers-panel">
+  <div class="lp-row" onclick="toggleLayer('flood')">
+    <div class="lp-toggle on" id="lt-flood"></div>
+    <span class="lp-label">🔵 Flood Zones</span>
+  </div>
+  <div class="lp-row" onclick="toggleLayer('canal')">
+    <div class="lp-toggle on" id="lt-canal"></div>
+    <span class="lp-label">🌊 Canal Gauges</span>
+  </div>
+  <div class="lp-row" onclick="toggleLayer('rain')">
+    <div class="lp-toggle on" id="lt-rain"></div>
+    <span class="lp-label">🌧 Rainfall Radar</span>
+  </div>
+  <div class="lp-row" onclick="toggleLayer('tide')">
+    <div class="lp-toggle on" id="lt-tide"></div>
+    <span class="lp-label">🌊 Tide Gauges</span>
+  </div>
+</div>
+
+<!-- LEGEND -->
+<div id="legend">
+  <div class="leg-title">Risk Level</div>
+  <div class="leg-row"><div class="leg-dot" style="background:var(--c-safe)"></div>Safe</div>
+  <div class="leg-row"><div class="leg-dot" style="background:var(--c-watch)"></div>Watch</div>
+  <div class="leg-row"><div class="leg-dot" style="background:var(--c-warn)"></div>Warning</div>
+  <div class="leg-row"><div class="leg-dot" style="background:var(--c-danger)"></div>Danger</div>
+</div>
+
+<!-- BOTTOM SHEET -->
+<div id="sheet" class="state-half">
+  <div class="sheet-pill" id="sheet-pill"></div>
+  <div class="sheet-head">
+    <div class="sheet-title" id="sheet-title">📍 Flood Risk Overview</div>
+    <div class="sheet-ts" id="sheet-ts">Live data</div>
+  </div>
+  <div class="sheet-scroll" id="sheet-scroll">
+
+    <!-- HOW TO USE — always visible -->
+    <div class="how-box">
+      <div class="how-title">ℹ How to use this map</div>
+      <div class="how-row">
+        <div class="how-n">1</div>
+        <div class="how-t"><strong>Search</strong> your HDB block or estate using the search bar above, or tap 📍 to use your location.</div>
+      </div>
+      <div class="how-row">
+        <div class="how-n">2</div>
+        <div class="how-t"><strong>Tap any 🌊 marker</strong> on the map to see the canal water level, rainfall and flood risk for that area.</div>
+      </div>
+      <div class="how-row">
+        <div class="how-n">3</div>
+        <div class="how-t"><strong>Watch for the red alert</strong> at the top — it fires automatically if ponding is predicted within 15 minutes near your area.</div>
+      </div>
+      <div class="how-row">
+        <div class="how-n">4</div>
+        <div class="how-t"><strong>Toggle layers</strong> using the 🗂 button. Switch basemap (road/satellite) using 🗺.</div>
+      </div>
+      <div class="how-tip">⚠️ <strong>Tip:</strong> During heavy rain, canal levels can rise within minutes. If you see a <em>Warning</em> or <em>Danger</em> status, move to higher ground and avoid underpasses immediately.</div>
+    </div>
+
+    <!-- RISK CARD -->
+    <div class="risk-card" id="risk-card">
+      <div class="risk-emo" id="risk-emo">✅</div>
+      <div>
+        <div class="risk-lvl" id="risk-lvl" style="color:var(--c-safe)">ALL CLEAR</div>
+        <div class="risk-desc" id="risk-desc">No significant flood risk detected island-wide</div>
+      </div>
+    </div>
+
+    <!-- METRICS -->
+    <div class="metrics">
+      <div class="mc">
+        <div class="mc-label">Avg Rainfall</div>
+        <div class="mc-val" id="m-rain">—<span class="mc-unit">mm/h</span></div>
+        <div class="mc-sub eq" id="m-rain-t">— Stable</div>
+      </div>
+      <div class="mc">
+        <div class="mc-label">Max Canal</div>
+        <div class="mc-val" id="m-canal">—<span class="mc-unit">%</span></div>
+        <div class="mc-sub eq" id="m-canal-t">of capacity</div>
+      </div>
+      <div class="mc">
+        <div class="mc-label">Tide (avg)</div>
+        <div class="mc-val" id="m-tide">—<span class="mc-unit">m</span></div>
+        <div class="mc-sub eq" id="m-tide-t">MSL</div>
+      </div>
+      <div class="mc">
+        <div class="mc-label">Ponding Risk</div>
+        <div class="mc-val" id="m-risk" style="font-size:16px;margin-top:2px;">Low</div>
+        <div class="mc-sub eq">Next 30 min</div>
+      </div>
+    </div>
+
+    <!-- 15-MIN FORECAST BAR -->
+    <div class="sec-head">⏱ 15-Minute Ponding Forecast</div>
+    <div class="fc-wrap">
+      <div class="fc-head">
+        <span>Risk: <strong id="fc-label" style="color:var(--c-safe)">Low</strong></span>
+        <span class="fc-pct" id="fc-pct">10%</span>
+      </div>
+      <div class="fc-track"><div class="fc-fill" id="fc-fill" style="width:10%"></div></div>
+      <div class="fc-ticks"><span>Now</span><span>+5 min</span><span>+10 min</span><span>+15 min</span></div>
+    </div>
+
+    <!-- CANAL LIST -->
+    <div class="sec-head">🌊 Monitored Canals &amp; Drains</div>
+    <div id="canal-list"></div>
+
+    <!-- DATA NOTE -->
+    <div class="data-note">
+      <strong style="color:var(--c-text)">Data sources:</strong> PUB Drainage · NEA Rainfall Radar · MSS Weather · SLA Tide Gauges · data.gov.sg<br/>
+      <span style="color:var(--c-blue)">Demo mode</span> — simulated live data. Production requires PUB Sensor API access.
+    </div>
+
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script>
+// ════════════════════════════════════════════
+// DATASET — Singapore canals, zones, gauges
+// ════════════════════════════════════════════
+var CANALS = [
+  {id:'kallang',  name:'Kallang River',       lat:1.3190, lng:103.8655, pct:72, rain:28},
+  {id:'rochor',   name:'Rochor Canal',         lat:1.3054, lng:103.8503, pct:45, rain:12},
+  {id:'geylang',  name:'Geylang River',        lat:1.3143, lng:103.8927, pct:88, rain:42},
+  {id:'pandan',   name:'Pandan Reservoir',     lat:1.3201, lng:103.7465, pct:38, rain:8},
+  {id:'punggol',  name:'Punggol Waterway',     lat:1.4017, lng:103.9063, pct:55, rain:19},
+  {id:'bukit',    name:'Bukit Timah Canal',    lat:1.3400, lng:103.7762, pct:92, rain:67},
+  {id:'seletar',  name:'Seletar Reservoir',    lat:1.4069, lng:103.8271, pct:41, rain:11},
+  {id:'marina',   name:'Marina Barrage',       lat:1.2804, lng:103.8713, pct:62, rain:25},
+  {id:'ulu',      name:'Ulu Pandan Canal',     lat:1.3120, lng:103.7710, pct:77, rain:38},
+  {id:'jurong',   name:'Jurong Lake',          lat:1.3393, lng:103.7261, pct:34, rain:6},
+];
+
+var FLOOD_ZONES = [
+  {name:'Orchard Road',  lat:1.3040, lng:103.8318, r:380, riskKey:'warn'},
+  {name:'Bukit Timah',   lat:1.3400, lng:103.7762, r:340, riskKey:'danger'},
+  {name:'Geylang',       lat:1.3150, lng:103.8900, r:300, riskKey:'warn'},
+  {name:'Tampines',      lat:1.3540, lng:103.9450, r:240, riskKey:'watch'},
+  {name:'Yishun',        lat:1.4290, lng:103.8360, r:210, riskKey:'watch'},
+  {name:'Queenstown',    lat:1.2940, lng:103.8060, r:270, riskKey:'safe'},
+  {name:'Jurong West',   lat:1.3400, lng:103.7050, r:310, riskKey:'safe'},
+  {name:'Woodlands',     lat:1.4370, lng:103.7860, r:250, riskKey:'watch'},
+];
+
+var TIDES = [
+  {name:'Johor Strait',  lat:1.4330, lng:103.8340, lvl:1.2, trend:'rising'},
+  {name:'Marina Bay',    lat:1.2804, lng:103.8713, lvl:0.8, trend:'stable'},
+  {name:'Pasir Panjang', lat:1.2700, lng:103.7900, lvl:0.6, trend:'falling'},
+  {name:'Changi Point',  lat:1.3880, lng:103.9880, lvl:1.4, trend:'rising'},
+  {name:'Tuas',          lat:1.2960, lng:103.6390, lvl:0.7, trend:'stable'},
+];
+
+var SG_PLACES = [
+  {name:'Orchard Road',  lat:1.3040, lng:103.8318},
+  {name:'Bukit Timah',   lat:1.3400, lng:103.7762},
+  {name:'Tampines',      lat:1.3540, lng:103.9450},
+  {name:'Yishun',        lat:1.4290, lng:103.8360},
+  {name:'Jurong East',   lat:1.3330, lng:103.7420},
+  {name:'Ang Mo Kio',    lat:1.3700, lng:103.8490},
+  {name:'Woodlands',     lat:1.4370, lng:103.7860},
+  {name:'Queenstown',    lat:1.2940, lng:103.8060},
+  {name:'Geylang',       lat:1.3150, lng:103.8900},
+  {name:'Punggol',       lat:1.4017, lng:103.9063},
+  {name:'Sengkang',      lat:1.3920, lng:103.8950},
+  {name:'Bedok',         lat:1.3240, lng:103.9300},
+  {name:'Clementi',      lat:1.3150, lng:103.7650},
+  {name:'Bishan',        lat:1.3520, lng:103.8490},
+  {name:'Kallang',       lat:1.3190, lng:103.8655},
+  {name:'Toa Payoh',     lat:1.3330, lng:103.8470},
+  {name:'Pasir Ris',     lat:1.3720, lng:103.9490},
+  {name:'Hougang',       lat:1.3710, lng:103.8930},
+  {name:'Choa Chu Kang', lat:1.3850, lng:103.7470},
+  {name:'Serangoon',     lat:1.3500, lng:103.8730},
+  {name:'Marine Parade', lat:1.3020, lng:103.9060},
+  {name:'Novena',        lat:1.3200, lng:103.8440},
+];
+
+// ════════════════════════════════════════════
+// RISK HELPERS
+// ════════════════════════════════════════════
+function getRisk(pct) {
+  if (pct >= 85) return 'danger';
+  if (pct >= 70) return 'warn';
+  if (pct >= 50) return 'watch';
+  return 'safe';
+}
+var RISK_COL  = {safe:'#00c896', watch:'#f5a623', warn:'#ff6b35', danger:'#e63946'};
+var RISK_EMO  = {safe:'✅', watch:'👀', warn:'⚠️', danger:'🔴'};
+var RISK_LBL  = {safe:'ALL CLEAR', watch:'WATCH', warn:'WARNING', danger:'DANGER'};
+var RISK_DESC = {
+  safe  :'No significant flood risk. Conditions are normal.',
+  watch :'Elevated levels. Monitor conditions if near waterways.',
+  warn  :'High water levels. Flooding possible within the hour.',
+  danger:'Critical! Flooding imminent — avoid low-lying areas immediately.',
+};
+
+// ════════════════════════════════════════════
+// MAP INIT — Google Maps tiles via Leaflet
+// ════════════════════════════════════════════
+var map = L.map('map',{zoomControl:false, attributionControl:true})
+           .setView([1.3521, 103.8198], 12);
+
+var BASES = {
+  road     : L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',{subdomains:['0','1','2','3'],maxZoom:20,attribution:'© Google Maps'}),
+  hybrid   : L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',{subdomains:['0','1','2','3'],maxZoom:20,attribution:'© Google Maps'}),
+  satellite: L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',{subdomains:['0','1','2','3'],maxZoom:20,attribution:'© Google Maps'}),
+};
+var baseKeys = Object.keys(BASES);
+var baseIdx  = 0;
+BASES.road.addTo(map);
+L.control.zoom({position:'bottomright'}).addTo(map);
+
+function cycleBasemap() {
+  map.removeLayer(BASES[baseKeys[baseIdx]]);
+  baseIdx = (baseIdx + 1) % baseKeys.length;
+  BASES[baseKeys[baseIdx]].addTo(map);
+  BASES[baseKeys[baseIdx]].bringToBack();
+  var labels = {road:'🗺 Road view', hybrid:'🌏 Hybrid view', satellite:'🛰 Satellite view'};
+  showToast(labels[baseKeys[baseIdx]]);
+}
+
+// Layer groups
+var LG = {flood:L.layerGroup().addTo(map), canal:L.layerGroup().addTo(map), rain:L.layerGroup().addTo(map), tide:L.layerGroup().addTo(map)};
+var LS = {flood:true, canal:true, rain:true, tide:true};
+
+// ════════════════════════════════════════════
+// DRAW LAYERS
+// ════════════════════════════════════════════
+function drawFlood() {
+  LG.flood.clearLayers();
+  FLOOD_ZONES.forEach(function(z) {
+    var col = RISK_COL[z.riskKey];
+    L.circle([z.lat,z.lng],{radius:z.r,color:col,fillColor:col,weight:1,fillOpacity:0.16,opacity:0.45})
+     .addTo(LG.flood)
+     .bindTooltip('<b>'+z.name+'</b><br/>Flood-prone zone',{sticky:true});
+  });
+}
+
+function drawCanals() {
+  LG.canal.clearLayers();
+  CANALS.forEach(function(c) {
+    var rk  = getRisk(c.pct);
+    var col = RISK_COL[rk];
+    var pulse = (rk==='danger'||rk==='warn') ?
+      '<div class="m-pulse" style="background:'+col+'"></div>' : '';
+    var icon = L.divIcon({
+      className:'',
+      html:'<div class="m-pin" style="background:'+col+'">'+pulse+'<span style="position:relative;z-index:1">🌊</span></div>',
+      iconSize:[30,30], iconAnchor:[15,15]
+    });
+    L.marker([c.lat,c.lng],{icon:icon})
+     .addTo(LG.canal)
+     .on('click',function(){ selectCanal(c); });
+  });
+}
+
+function drawRain() {
+  LG.rain.clearLayers();
+  CANALS.forEach(function(c) {
+    if (c.rain < 8) return;
+    L.circle([c.lat,c.lng],{
+      radius: c.rain*9+150, color:'#6366f1', fillColor:'#6366f1',
+      weight:0, fillOpacity: Math.min(c.rain/90,0.5)
+    }).addTo(LG.rain);
+  });
+}
+
+function drawTides() {
+  LG.tide.clearLayers();
+  TIDES.forEach(function(t) {
+    var arr = t.trend==='rising'?'↑':t.trend==='falling'?'↓':'→';
+    var col = t.lvl>1.2?'#e63946':t.lvl>0.9?'#f5a623':'#00c896';
+    var icon = L.divIcon({
+      className:'',
+      html:'<div class="m-pin" style="background:'+col+';font-size:11px;font-weight:700;color:#fff;">'+arr+'</div>',
+      iconSize:[30,30], iconAnchor:[15,15]
+    });
+    L.marker([t.lat,t.lng],{icon:icon}).addTo(LG.tide)
+     .bindTooltip('<b>'+t.name+'</b><br/>Tide: '+t.lvl.toFixed(2)+'m ('+t.trend+')',{sticky:true});
+  });
+}
+
+drawFlood(); drawCanals(); drawRain(); drawTides();
+
+// ════════════════════════════════════════════
+// CANAL LIST + DETAIL
+// ════════════════════════════════════════════
+function buildList() {
+  var el = document.getElementById('canal-list');
+  el.innerHTML = '';
+  CANALS.forEach(function(c) {
+    var rk  = getRisk(c.pct);
+    var col = RISK_COL[rk];
+    var div = document.createElement('div');
+    div.className = 'canal-row';
+    div.innerHTML =
+      '<div class="canal-dot" style="background:'+col+'"></div>'
+     +'<div class="canal-name">'+c.name+'</div>'
+     +'<div class="canal-pct">'+Math.round(c.pct)+'%</div>'
+     +'<div class="canal-badge badge-'+rk+'">'+rk.toUpperCase()+'</div>';
+    div.onclick = function(){ selectCanal(c); map.setView([c.lat,c.lng],14); };
+    el.appendChild(div);
+  });
+}
+buildList();
+
+function selectCanal(c) {
+  var rk   = getRisk(c.pct);
+  var col  = RISK_COL[rk];
+  document.getElementById('sheet-title').textContent = '🌊 '+c.name;
+  document.getElementById('risk-emo').textContent    = RISK_EMO[rk];
+  document.getElementById('risk-lvl').textContent    = RISK_LBL[rk];
+  document.getElementById('risk-lvl').style.color    = col;
+  document.getElementById('risk-desc').textContent   = RISK_DESC[rk];
+  document.getElementById('risk-card').className     = 'risk-card '+rk;
+  document.getElementById('m-rain').innerHTML        = c.rain+'<span class="mc-unit">mm/h</span>';
+  document.getElementById('m-canal').innerHTML       = Math.round(c.pct)+'<span class="mc-unit">%</span>';
+  document.getElementById('m-rain-t').textContent    = c.rain>30?'↑ Rising fast':c.rain>15?'↑ Increasing':'— Stable';
+  document.getElementById('m-rain-t').className      = 'mc-sub '+(c.rain>20?'up':'eq');
+  var pct = Math.round(c.pct);
+  var riskFc = pct>80?'High':pct>60?'Moderate':pct>40?'Elevated':'Low';
+  var fcCol  = pct>80?'var(--c-danger)':pct>60?'var(--c-warn)':pct>40?'var(--c-watch)':'var(--c-safe)';
+  document.getElementById('fc-label').textContent    = riskFc;
+  document.getElementById('fc-label').style.color    = fcCol;
+  document.getElementById('fc-pct').textContent      = pct+'%';
+  document.getElementById('fc-fill').style.width     = pct+'%';
+  document.getElementById('m-risk').textContent      = riskFc;
+  document.getElementById('m-risk').style.color      = fcCol;
+  setSheetState('half');
+  if (rk==='danger'||rk==='warn') triggerAlert([c.name]);
+}
+
+// ════════════════════════════════════════════
+// BOTTOM SHEET DRAG
+// ════════════════════════════════════════════
+var sheetEl = document.getElementById('sheet');
+var pillEl  = document.getElementById('sheet-pill');
+var sheetSt = 'half', dragY0 = null;
+function setSheetState(s){ sheetSt=s; sheetEl.className=''; sheetEl.classList.add('state-'+s); }
+pillEl.addEventListener('touchstart',function(e){ dragY0=e.touches[0].clientY; },{passive:true});
+pillEl.addEventListener('touchend',function(e){
+  if(dragY0===null)return;
+  var d = dragY0 - e.changedTouches[0].clientY;
+  if(d>40)      setSheetState(sheetSt==='half'?'full':'full');
+  else if(d<-40) setSheetState(sheetSt==='half'?'peek':'half');
+  dragY0=null;
+},{passive:true});
+pillEl.addEventListener('click',function(){
+  setSheetState(sheetSt==='peek'?'half':sheetSt==='half'?'full':'peek');
+});
+
+// ════════════════════════════════════════════
+// PONDING ALERT + COUNTDOWN
+// ════════════════════════════════════════════
+var alertOn=false, cdSecs=900, cdTimer=null;
+
+function triggerAlert(locs) {
+  if(alertOn) return;
+  alertOn=true; cdSecs=900;
+  var chips = document.getElementById('alert-chips');
+  chips.innerHTML='';
+  locs.forEach(function(l){
+    var c=document.createElement('div'); c.className='alert-chip'; c.textContent='📍 '+l;
+    chips.appendChild(c);
+  });
+  document.getElementById('ponding-alert').style.display='block';
+  tickDown();
+  cdTimer=setInterval(tickDown,1000);
+  if(navigator.vibrate) navigator.vibrate([250,100,250,100,400]);
+}
+
+function tickDown(){
+  cdSecs--;
+  if(cdSecs<=0){
+    clearInterval(cdTimer);
+    document.getElementById('alert-countdown').textContent='NOW ⚠️';
+    showToast('⚠️ Ponding occurring now — avoid the area!');
+  } else {
+    var m=Math.floor(cdSecs/60), s=cdSecs%60;
+    document.getElementById('alert-countdown').textContent=
+      (m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+  }
+}
+
+function dismissAlert(){
+  document.getElementById('ponding-alert').style.display='none';
+  alertOn=false;
+  if(cdTimer){ clearInterval(cdTimer); cdTimer=null; }
+}
+
+// ════════════════════════════════════════════
+// LIVE DATA SIMULATION
+// ════════════════════════════════════════════
+function simulateUpdate(){
+  CANALS.forEach(function(c){
+    c.pct  = Math.max(10, Math.min(99, c.pct  + (Math.random()-0.44)*3.5));
+    c.rain = Math.max(0,  Math.min(80, c.rain + (Math.random()-0.44)*4));
+  });
+  TIDES.forEach(function(t){
+    t.lvl = Math.max(0.2, Math.min(2.0, t.lvl+(Math.random()-0.48)*0.06));
+    t.trend = t.lvl>1.3?'rising':t.lvl<0.5?'falling':'stable';
+  });
+  drawFlood(); drawCanals(); drawRain(); drawTides();
+  buildList();
+  updateGlobalMetrics();
+  var highs = CANALS.filter(function(c){ return getRisk(c.pct)==='danger'; });
+  if(highs.length && !alertOn) triggerAlert(highs.slice(0,2).map(function(c){ return c.name; }));
+  document.getElementById('sheet-ts').textContent =
+    'Updated '+new Date().toLocaleTimeString('en-SG',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+
+function updateGlobalMetrics(){
+  var maxP = Math.max.apply(null, CANALS.map(function(c){ return c.pct; }));
+  var avgR = (CANALS.reduce(function(s,c){ return s+c.rain; },0)/CANALS.length).toFixed(1);
+  var avgT = (TIDES.reduce(function(s,t){ return s+t.lvl; },0)/TIDES.length).toFixed(2);
+  document.getElementById('m-rain').innerHTML  = avgR+'<span class="mc-unit">mm/h</span>';
+  document.getElementById('m-canal').innerHTML = Math.round(maxP)+'<span class="mc-unit">%</span>';
+  document.getElementById('m-tide').innerHTML  = avgT+'<span class="mc-unit">m</span>';
+  var rk   = getRisk(maxP);
+  var col  = RISK_COL[rk];
+  document.getElementById('risk-card').className   = 'risk-card '+rk;
+  document.getElementById('risk-emo').textContent  = RISK_EMO[rk];
+  document.getElementById('risk-lvl').textContent  = RISK_LBL[rk];
+  document.getElementById('risk-lvl').style.color  = col;
+  document.getElementById('risk-desc').textContent = RISK_DESC[rk];
+  var riskFc = maxP>80?'High':maxP>60?'Moderate':maxP>40?'Elevated':'Low';
+  var fcCol  = maxP>80?'var(--c-danger)':maxP>60?'var(--c-warn)':maxP>40?'var(--c-watch)':'var(--c-safe)';
+  document.getElementById('fc-label').textContent  = riskFc;
+  document.getElementById('fc-label').style.color  = fcCol;
+  document.getElementById('fc-pct').textContent    = Math.round(maxP)+'%';
+  document.getElementById('fc-fill').style.width   = Math.round(maxP)+'%';
+  document.getElementById('m-risk').textContent    = riskFc;
+  document.getElementById('m-risk').style.color    = fcCol;
+}
+
+setInterval(simulateUpdate, 9000);
+updateGlobalMetrics();
+
+// ════════════════════════════════════════════
+// CLOCK
+// ════════════════════════════════════════════
+function tick(){ document.getElementById('live-clock').textContent=new Date().toLocaleTimeString('en-SG',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}); }
+setInterval(tick,1000); tick();
+
+// ════════════════════════════════════════════
+// SEARCH
+// ════════════════════════════════════════════
+var searchEl = document.getElementById('search-input');
+var dropEl   = document.getElementById('search-drop');
+searchEl.addEventListener('input', function(){
+  var q = this.value.toLowerCase().trim();
+  dropEl.innerHTML=''; dropEl.style.display='none';
+  if(q.length<2) return;
+  var hits = SG_PLACES.filter(function(p){ return p.name.toLowerCase().indexOf(q)>-1; }).slice(0,7);
+  if(!hits.length) return;
+  hits.forEach(function(p){
+    var d=document.createElement('div'); d.className='sdrop-item';
+    d.innerHTML='<span>📍</span><span>'+p.name+', Singapore</span>';
+    d.onclick=function(){
+      map.setView([p.lat,p.lng],15); searchEl.value=p.name+', Singapore'; dropEl.style.display='none';
+      var nearest=CANALS.reduce(function(b,c){ var d=Math.pow(c.lat-p.lat,2)+Math.pow(c.lng-p.lng,2); return d<b.d?{c:c,d:d}:b; },{c:CANALS[0],d:Infinity}).c;
+      selectCanal(nearest);
+      showToast('📍 Showing risk for '+p.name);
+    };
+    dropEl.appendChild(d);
+  });
+  dropEl.style.display='block';
+});
+document.addEventListener('click',function(e){
+  if(!document.getElementById('searchbar').contains(e.target)) dropEl.style.display='none';
+});
+
+// ════════════════════════════════════════════
+// LOCATE ME
+// ════════════════════════════════════════════
+function locateMe(){
+  if(!navigator.geolocation){ showToast('Geolocation not supported on this device'); return; }
+  showToast('📍 Getting your location…');
+  navigator.geolocation.getCurrentPosition(function(pos){
+    var lat=pos.coords.latitude, lng=pos.coords.longitude;
+    map.setView([lat,lng],15);
+    L.circleMarker([lat,lng],{radius:10,color:'#3a9bdc',fillColor:'#3a9bdc',fillOpacity:0.25,weight:3}).addTo(map)
+     .bindPopup('<b>You are here</b>').openPopup();
+    var nearest=CANALS.reduce(function(b,c){ var d=Math.pow(c.lat-lat,2)+Math.pow(c.lng-lng,2); return d<b.d?{c:c,d:d}:b; },{c:CANALS[0],d:Infinity}).c;
+    selectCanal(nearest);
+    showToast('✅ Location found');
+  },function(){ showToast('❌ Could not get location — check GPS settings'); });
+}
+
+// ════════════════════════════════════════════
+// LAYER TOGGLE
+// ════════════════════════════════════════════
+function toggleLayersPanel(){
+  var p=document.getElementById('layers-panel');
+  p.style.display=p.style.display==='block'?'none':'block';
+}
+function toggleLayer(id){
+  LS[id]=!LS[id];
+  document.getElementById('lt-'+id).classList.toggle('on',LS[id]);
+  if(LS[id]) map.addLayer(LG[id]); else map.removeLayer(LG[id]);
+}
+document.addEventListener('click',function(e){
+  var lp=document.getElementById('layers-panel');
+  var fb=document.getElementById('fab-layers');
+  if(!lp.contains(e.target)&&!fb.contains(e.target)) lp.style.display='none';
+});
+
+// ════════════════════════════════════════════
+// TOAST
+// ════════════════════════════════════════════
+var _tt;
+function showToast(msg){
+  var el=document.getElementById('toast');
+  el.textContent=msg; el.classList.add('show');
+  clearTimeout(_tt); _tt=setTimeout(function(){ el.classList.remove('show'); },3000);
+}
+
+// ════════════════════════════════════════════
+// DEMO: trigger alert after 5s to demonstrate
+// ════════════════════════════════════════════
+setTimeout(function(){
+  var highs=CANALS.filter(function(c){ return c.pct>=80; });
+  if(highs.length&&!alertOn) triggerAlert(highs.slice(0,2).map(function(c){ return c.name; }));
+}, 5000);
+</script>
+</body>
+</html>
